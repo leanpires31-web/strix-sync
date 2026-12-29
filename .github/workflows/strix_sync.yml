@@ -1,0 +1,57 @@
+name: Strix Sync 24h (Repo)
+
+on:
+  schedule:
+    - cron: "0 19 * * *"   # 16:00 AR (UTC-3) = 19:00 UTC
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install dependencies
+        run: pip install requests openpyxl
+
+      - name: Prepare data branch & previous Excel
+        run: |
+          mkdir -p salida
+          git fetch origin datos-strix || true
+          if git show-ref --verify --quiet refs/remotes/origin/datos-strix; then
+            git checkout origin/datos-strix -- strix_reporte.xlsx || true
+            [ -f strix_reporte.xlsx ] && cp strix_reporte.xlsx salida/strix_reporte.xlsx
+          fi
+
+      - name: Run strix_sync.py
+        env:
+          STRIX_USER: ${{ secrets.STRIX_USER }}
+          STRIX_PASS: ${{ secrets.STRIX_PASS }}
+          STRIX_ACCOUNT_ID: ${{ secrets.STRIX_ACCOUNT_ID }}
+          STRIX_VENTANA_HORAS: "24"
+          STRIX_HORA_CORTE: "16"
+          DRIVE_OUTPUT_DIR: "${{ github.workspace }}/salida"
+        run: python -u strix_sync.py
+
+      - name: Commit updated Excel to datos-strix
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git checkout --orphan datos-strix-tmp
+          git reset --hard
+          cp salida/strix_reporte.xlsx strix_reporte.xlsx
+          cp salida/vehiculos_strix.json vehiculos_strix.json
+          cp salida/resumen_recorridos.json resumen_recorridos.json
+          git add strix_reporte.xlsx vehiculos_strix.json resumen_recorridos.json
+          git commit -m "Strix 24h $(date -u +%Y-%m-%d)"
+          git push -f origin HEAD:refs/heads/datos-strix
